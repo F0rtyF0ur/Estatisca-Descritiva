@@ -1,0 +1,82 @@
+# ==============================================================================
+# 14 GABARITO COMENTADO — ATIVIDADE 1 (NÍVEL BÁSICO)
+# ==============================================================================
+print("=== GABARITO ATIVIDADE 1 ===")
+
+# Lista bruta com os 10 atendimentos registrados
+canais_atendimento = ['WhatsApp', 'Site', 'WhatsApp', 'Telefone', 'WhatsApp', 'App', 'Site', 'WhatsApp', 'App', 'Site']
+
+# Cria o DataFrame com a coluna tipada diretamente como Categorical (cache automático do Polars)
+df_canais = pl.DataFrame({
+    'Canal': pl.Series(canais_atendimento, dtype=pl.Categorical)
+})
+
+# Calcula frequência absoluta e relativa (%) agrupando por Canal
+freq_canais = (
+    df_canais
+    .group_by('Canal')                                                      # Agrupa pelas categorias em cache
+    .agg(pl.len().alias('Freq_Absoluta'))                                   # Conta quantas vezes cada canal aparece
+    .with_columns(
+        ((pl.col('Freq_Absoluta') / pl.col('Freq_Absoluta').sum()) * 100)   # Divide pelo total e multiplica por 100
+        .round(1)                                                           # Arredonda para 1 casa decimal
+        .alias('Freq_Relativa_pct')                                         # Nomeia a coluna percentual
+    )
+    .sort('Freq_Absoluta', descending=True)                                 # Ordena do mais frequente ao menos frequente
+)
+
+print(freq_canais)
+print(f"Canal Modal (Moda): {freq_canais['Canal'][0]} ({freq_canais['Freq_Relativa_pct'][0]}% dos atendimentos)\n")
+
+# ==============================================================================
+# GABARITO COMENTADO — ATIVIDADE 2 (NÍVEL INTERMEDIÁRIO — ESTUDO DE VALOR MÉDIO)
+# ==============================================================================
+print("=== GABARITO ATIVIDADE 2 ===")
+
+# 1. Usa scan_parquet + Categorical para carregar apenas o recorte do RJ em Março/2026
+df_rj_mar = (
+    pl.scan_parquet('bolsa_familia_3meses.parquet')                          # Abre leitura preguiçosa no SSD
+    .filter((pl.col('UF') == 'RJ') & (pl.col('MES_COMPETENCIA') == '202603')) # Filtra RJ em Março/2026
+    .select([
+        pl.col('NOME_MUNICIPIO').cast(pl.Categorical),                        # Converte município para código em cache
+        pl.col('VALOR_PARCELA')                                               # Seleciona o valor pago
+    ])
+    .collect()                                                                # Materializa o recorte filtrado
+)
+
+# 2. Calcula todos os subsídios estatísticos que validam a confiabilidade da média
+s_rj = df_rj_mar['VALOR_PARCELA']                                             # Isola a Series de valores
+media_rj = s_rj.mean()                                                        # Média aritmética
+mediana_rj = s_rj.median()                                                    # Mediana (Q2)
+dist_mm_rj = abs((media_rj - mediana_rj) / mediana_rj) * 100                  # Distância percentual Média-Mediana
+dp_rj = s_rj.std(ddof=0)                                                      # Desvio padrão populacional
+cv_rj = (dp_rj / media_rj) * 100                                              # Coeficiente de Variação (%)
+skew_rj = s_rj.skew()                                                         # Coeficiente de Assimetria
+
+print(f"Total de famílias no RJ (Mar/2026): {len(df_rj_mar):,}")
+print(f"Média: R$ {media_rj:.2f} | Mediana: R$ {mediana_rj:.2f} | Distância MM: {dist_mm_rj:.2f}%")
+print(f"Desvio Padrão: R$ {dp_rj:.2f} | CV: {cv_rj:.2f}% | Assimetria: {skew_rj:.4f}")
+
+# 3. Gera a tabela de frequência por município usando a coluna Categorical em cache
+freq_mun_rj = (
+    df_rj_mar
+    .group_by('NOME_MUNICIPIO')
+    .agg(pl.len().alias('Freq_Absoluta'))
+    .with_columns(
+        ((pl.col('Freq_Absoluta') / pl.col('Freq_Absoluta').sum()) * 100).round(2).alias('Freq_Relativa_pct')
+    )
+    .sort('Freq_Absoluta', descending=True)
+)
+print("\n=== FREQUÊNCIA POR MUNICÍPIO (RJ - MAR/2026) ===")
+print(freq_mun_rj)
+
+# 4. Plota o Histograma da distribuição no Rio de Janeiro
+plt.figure(figsize=(9, 4))
+sns.histplot(s_rj, bins=20, color='#08519c', edgecolor='white')
+plt.axvline(media_rj, color='#de2d26', linestyle='--', linewidth=2, label=f'Média: R$ {media_rj:.2f}')
+plt.axvline(mediana_rj, color='#2ca25f', linestyle='-', linewidth=2, label=f'Mediana: R$ {mediana_rj:.2f}')
+plt.title('Distribuição dos Repasses no RJ — Março/2026 (Histograma)', fontweight='bold')
+plt.xlabel('Valor da Parcela (R$)')
+plt.ylabel('Frequência Absoluta')
+plt.legend()
+plt.tight_layout()
+plt.show()
